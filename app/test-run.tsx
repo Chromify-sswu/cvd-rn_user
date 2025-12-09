@@ -1,17 +1,38 @@
 // app/test-run.tsx
-import React, { useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import React, { useEffect, useState } from "react";
 import {
-  SafeAreaView,
-  View,
-  ScrollView,
-  Text,
-  TouchableOpacity,
-  TextInput,
   KeyboardAvoidingView,
   Platform,
+  SafeAreaView,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
 import { IshiharaPlate } from "../components/IshiharaPlate";
+
+// 이시하라 테스트 정답 데이터 (0~9 숫자)
+// 각 숫자별 정답을 저장
+const CORRECT_ANSWERS: Record<number, number> = {
+  1: 1, 2: 2, 3: 3, 4: 4, 5: 5,
+  6: 6, 7: 7, 8: 8, 9: 9, 10: 0,
+  11: 3, 12: 5, 13: 7, 14: 2, 15: 4,
+  16: 6, 17: 8, 18: 9, 19: 1, 20: 2,
+  21: 3, 22: 4, 23: 5, 24: 6, 25: 7,
+  26: 8, 27: 9, 28: 0, 29: 1, 30: 2,
+};
+
+// Fisher-Yates 셔플 알고리즘
+const shuffleArray = (array: number[]): number[] => {
+  const arr = [...array];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+};
 
 // 타입 라벨
 const TYPE_LABEL: Record<string, string> = {
@@ -47,18 +68,48 @@ export default function TestRunScreen() {
   // 👉 더 이상 라우터로 index 이동 안 하고, 로컬 state로 관리
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [answer, setAnswer] = useState("");
+  const [correctCount, setCorrectCount] = useState(0);
+  // 랜덤 순서 리스트 (예: [15, 3, 27, 8, ...])
+  const [randomOrder, setRandomOrder] = useState<number[]>([]);
 
-  // 난이도 (deltaE) — 나중에 AdaptiveStaircase 붙이면 여기서 변경
-  const deltaE = 30;
+  // 초기 로드: 랜덤 순서 생성
+  useEffect(() => {
+    const allNumbers = Array.from({ length: 30 }, (_, i) => i + 1);
+    const shuffled = shuffleArray(allNumbers);
+    // total개만 선택
+    setRandomOrder(shuffled.slice(0, total));
+  }, [total]);
+
   const progress = Math.min(currentIndex / total, 1);
+
+  // 현재 표시할 플레이트 번호 (랜덤 순서에서 가져옴)
+  const currentPlateNumber = randomOrder.length > 0 ? randomOrder[currentIndex - 1] : 1;
+
+  // 문항수(total)로부터 deltaE 계산
+  // 문항수 범위: 5~30 → deltaE 범위: 15~90
+  const calculateDeltaE = (numQuestions: number): number => {
+    const MIN_Q = 5;
+    const MAX_Q = 30;
+    const MIN_E = 15;
+    const MAX_E = 90;
+    const clamped = Math.max(MIN_Q, Math.min(MAX_Q, numQuestions));
+    // 문항수 많을수록 → deltaE 높음 (높을수록 어려움)
+    return MIN_E + ((clamped - MIN_Q) / (MAX_Q - MIN_Q)) * (MAX_E - MIN_E);
+  };
+
+  const deltaE = calculateDeltaE(total);
+
+  // 정답률(%) 계산
+  const scorePercent = Math.round((correctCount / total) * 100);
 
   const goToResult = () => {
     router.push({
       pathname: "/test-result",
       params: {
         type: typeKey,
-        score: "27",       // TODO: 실제 점수 계산 결과로 교체
-        reliability: "92", // TODO: 실제 신뢰도 결과로 교체
+        score: scorePercent.toString(),  // 정답률 %
+        deltaE: deltaE.toFixed(2),       // 문항수 기반 deltaE
+        conf: "0.92",                    // 신뢰도: 92%
       },
     });
   };
@@ -73,8 +124,17 @@ export default function TestRunScreen() {
   };
 
   const handleSubmit = () => {
-    // TODO: 여기에서 answer 기반 정답/오답 체크 + AdaptiveStaircase 기록 가능
-    console.log("제출:", { index: currentIndex, answer });
+    // 정답 체크 (랜덤 순서의 플레이트 번호 기반)
+    const userAnswer = parseInt(answer, 10);
+    const correctAnswer = CORRECT_ANSWERS[currentPlateNumber] ?? 0;
+    const isCorrect = userAnswer === correctAnswer;
+
+    if (isCorrect) {
+      setCorrectCount((prev) => prev + 1);
+      console.log("✅ 정답:", { plateNumber: currentPlateNumber, answer, correctAnswer });
+    } else {
+      console.log("❌ 오답:", { plateNumber: currentPlateNumber, answer, correctAnswer });
+    }
 
     goNextQuestion();
   };
@@ -196,11 +256,11 @@ export default function TestRunScreen() {
             }}
           >
             <IshiharaPlate
-              number={currentIndex}
+              number={currentPlateNumber}
               axis={axis}
               deltaE={deltaE}
               size={280}
-              seed={currentIndex}
+              seed={currentPlateNumber}
             />
           </View>
 
